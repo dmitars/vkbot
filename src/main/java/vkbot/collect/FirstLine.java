@@ -35,4 +35,22 @@ final class FirstLine {
     boolean hasParagraphAfter() {
         return !rest.trim().isEmpty();
     }
+
+    private static final Pattern LETTER = Pattern.compile("\\p{L}");
+
+    /**
+     * Является ли найденная в первой строке метка именно меткой, а не частью обычного текста.
+     * Если в строке кроме метки есть другие слова (метка «окружена текстом»), это считается меткой
+     * только когда после первой строки идёт перенос и дальше текст. Если в строке только метка
+     * (плюс скобки, знаки, эмодзи, цифры), это метка всегда.
+     */
+    boolean isMarker(Pattern marker) {
+        Matcher m = marker.matcher(line);
+        if (!m.find()) {
+            return false;
+        }
+        String outside = line.substring(0, m.start()) + " " + line.substring(m.end());
+        boolean surroundedByText = LETTER.matcher(outside).find();
+        return !surroundedByText || hasParagraphAfter();
+    }
 }
