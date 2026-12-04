@@ -2,6 +2,7 @@ package vkbot.web;
 
 import vkbot.collect.BoardCollector;
 import vkbot.collect.BonusRule;
+import vkbot.collect.CustomMarkers;
 import vkbot.collect.SkipRule;
 import vkbot.collect.TextNormalizer;
 import vkbot.config.AppConfig;
@@ -74,6 +75,12 @@ public final class ReportService {
     }
 
     public synchronized void start(List<Store.Entry> communities, double divisor) {
+        start(communities, divisor, new ArrayList<>(), new ArrayList<>());
+    }
+
+    /** @param extraBonus/extraSkip дополнительные метки администратора (к встроенным) */
+    public synchronized void start(List<Store.Entry> communities, double divisor,
+                                   List<String> extraBonus, List<String> extraSkip) {
         if (running) {
             throw new IllegalStateException("Подсчёт уже идёт");
         }
@@ -97,7 +104,7 @@ public final class ReportService {
         running = true;
         Thread t = new Thread(() -> {
             try {
-                result = run(communities, divisor);
+                result = run(communities, divisor, extraBonus, extraSkip);
                 LOG.info("Готово.");
             } catch (AuthService.NeedTokenException e) {
                 error = e.getMessage();
@@ -133,17 +140,22 @@ public final class ReportService {
 
     // ------------------------------------------------------------------
 
-    private Map<String, Object> run(List<Store.Entry> entries, double divisor) throws Exception {
+    private Map<String, Object> run(List<Store.Entry> entries, double divisor,
+                                    List<String> extraBonus, List<String> extraSkip) throws Exception {
         ZoneId zone = cfg.zone();
         List<Metric> metrics = MetricRegistry.fromConfig(cfg, divisor);
         TextNormalizer normalizer = new TextNormalizer(
                 cfg.getBool("text.strip_reply_mentions", true));
-        BonusRule bonus = new BonusRule(cfg.get("bonus.marker_regex", BonusRule.DEFAULT_MARKER),
+        if (!extraBonus.isEmpty() || !extraSkip.isEmpty()) {
+            LOG.info("Дополнительные метки: бонус — " + (extraBonus.isEmpty() ? "нет" : String.join(", ", extraBonus))
+                    + "; не считать — " + (extraSkip.isEmpty() ? "нет" : String.join(", ", extraSkip)));
+        }
+        BonusRule bonus = new BonusRule(CustomMarkers.combine(cfg.get("bonus.marker_regex", BonusRule.DEFAULT_MARKER), extraBonus),
                 cfg.getInt("bonus.multiplier", 2), normalizer);
         VkClient vk = new VkClient(transport.get(), auth.token(), cfg.apiVersion(),
                 "demo".equals(auth.status().get("mode")) ? 0 : cfg.getInt("vk.request_delay_ms", 350),
                 cfg.getInt("vk.max_retries", 5));
-        SkipRule skipRule = new SkipRule(cfg.get("skip.marker_regex", SkipRule.DEFAULT_MARKER));
+        SkipRule skipRule = new SkipRule(CustomMarkers.combine(cfg.get("skip.marker_regex", SkipRule.DEFAULT_MARKER), extraSkip));
         StatisticsBuilder stats = new StatisticsBuilder(metrics);
 
         List<Object> perCommunity = new ArrayList<>();

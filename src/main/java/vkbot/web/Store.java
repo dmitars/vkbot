@@ -78,6 +78,9 @@ public final class Store {
     private boolean autoRedirect;
     /** Способ получения ключа: miniapp (VKWebAppGetAuthToken) или manual (blank.html + закладка/вставка). */
     private String authMode = "miniapp";
+    /** Дополнительные метки, введённые администратором (обычным текстом). */
+    private List<String> extraBonusMarkers = new ArrayList<>();
+    private List<String> extraSkipMarkers = new ArrayList<>();
 
     /**
      * @param defaultFrom/defaultTo период, который ставится всем сообществам при запуске:
@@ -113,6 +116,24 @@ public final class Store {
 
     public synchronized boolean autoRedirect() {
         return autoRedirect;
+    }
+
+    public synchronized List<String> extraBonusMarkers() {
+        return new ArrayList<>(extraBonusMarkers);
+    }
+
+    public synchronized List<String> extraSkipMarkers() {
+        return new ArrayList<>(extraSkipMarkers);
+    }
+
+    public synchronized void setExtraMarkers(List<String> bonus, List<String> skip) throws IOException {
+        if (bonus != null) {
+            extraBonusMarkers = vkbot.collect.CustomMarkers.clean(bonus);
+        }
+        if (skip != null) {
+            extraSkipMarkers = vkbot.collect.CustomMarkers.clean(skip);
+        }
+        save();
     }
 
     public synchronized String authMode() {
@@ -237,6 +258,19 @@ public final class Store {
         if (root.has("authMode")) {
             authMode = root.get("authMode").asText(authMode);
         }
+        for (JsonNode x : root.get("extraBonusMarkers")) {
+            extraBonusMarkers.add(x.asText());
+        }
+        for (JsonNode x : root.get("extraSkipMarkers")) {
+            extraSkipMarkers.add(x.asText());
+        }
+        try {
+            extraBonusMarkers = vkbot.collect.CustomMarkers.clean(extraBonusMarkers);
+            extraSkipMarkers = vkbot.collect.CustomMarkers.clean(extraSkipMarkers);
+        } catch (IllegalArgumentException e) {
+            extraBonusMarkers = new ArrayList<>();
+            extraSkipMarkers = new ArrayList<>();
+        }
         if (!"miniapp".equals(authMode) && !"manual".equals(authMode)) {
             authMode = "miniapp"; // способ «redirect на localhost» убран: у мини-приложений нет доверенного redirect URL
         }
@@ -270,6 +304,8 @@ public final class Store {
         root.put("clientId", clientId);
         root.put("autoRedirect", autoRedirect);
         root.put("authMode", authMode);
+        root.put("extraBonusMarkers", new ArrayList<>(extraBonusMarkers));
+        root.put("extraSkipMarkers", new ArrayList<>(extraSkipMarkers));
         List<Object> list = new ArrayList<>();
         for (Entry e : entries) {
             list.add(e.toStoredMap());

@@ -64,7 +64,13 @@ button:disabled{opacity:.55;cursor:default}
 .step .num{flex:none;width:22px;height:22px;border-radius:50%;background:var(--panel);border:1.5px solid var(--accent);color:var(--accent);font-weight:700;font-size:12px;display:flex;align-items:center;justify-content:center;margin-top:5px}
 .step>div{flex:1;min-width:0}
 .authlink{margin:6px 0;font-size:12.5px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
-.authlink .linkbtn{border:none;background:none;color:var(--accent);padding:0 4px;min-height:0;font-size:12.5px;text-decoration:underline;cursor:pointer}
+.authlink .markers{margin-top:14px;border:1px solid var(--line);border-radius:12px;padding:10px 14px}
+.markers>summary{cursor:pointer;font-weight:600;font-size:14px}
+.mgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.mgrid label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
+textarea{font:inherit;font-size:14px;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 11px;resize:vertical}
+textarea:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.linkbtn{border:none;background:none;color:var(--accent);padding:0 4px;min-height:0;font-size:12.5px;text-decoration:underline;cursor:pointer}
 #diag table td{padding:5px 8px;font-size:13.5px;vertical-align:top}
 #diag .okc{color:var(--ok);font-weight:700}#diag .badc{color:var(--bad);font-weight:700}
 #diag ul{margin:8px 0 0;padding-left:20px;font-size:13.5px}
@@ -228,6 +234,19 @@ tr.posts table td,tr.posts table th{padding:5px 8px;font-size:13px}
       Символы считаются без пробелов, переносов строк и невидимых символов.
       Если в первой строке есть «не считать» (в любом месте и любым регистре: «[НЕ СЧИТАТЬ]», «(не считается)») — сообщение входит в число сообщений и активность, но не даёт символов и баллов.
     </div>
+    <details class="markers" id="markersBox">
+      <summary>Свои метки <span class="muted small" id="markersSummary"></span></summary>
+      <p class="small muted" style="margin:8px 0 12px">Если кто-то помечает сообщения по-своему, добавьте его вариант — по одной метке на строку.
+        Встроенные метки («бонусные баллы», «не считать» и их формы) работают всегда. Метки пишутся обычным текстом, регистр не важен;
+        между словами может стоять пробел, «_», «-», «:»; правила те же: только первая строка, а если вокруг метки есть другие слова — нужен перенос и текст после строки.</p>
+      <div class="mgrid">
+        <label>Дополнительные метки «бонусные баллы»
+          <textarea id="extraBonus" rows="4" placeholder="доп. задание&#10;бонус&#10;★ extra"></textarea></label>
+        <label>Дополнительные метки «не считать»
+          <textarea id="extraSkip" rows="4" placeholder="оффтоп&#10;служебное&#10;без зачёта"></textarea></label>
+      </div>
+      <div class="row" style="margin-top:8px"><button id="btnSaveMarkers">Сохранить метки</button><span class="small muted" id="markersMsg"></span></div>
+    </details>
     <div class="calc" style="margin-top:16px">
       <label>Делитель для бонусных баллов
         <input type="number" id="divisor" min="1" step="1" value="500">
@@ -301,6 +320,7 @@ async function load() {
   } catch (e) { msg("commMsg", e.message); return; }
   renderAuth(); renderCommunities();
   if (!$("divisor").dataset.touched) $("divisor").value = state.divisor;
+  renderMarkers();
   if (!$("allFrom").value) { $("allFrom").value = state.defaultFrom; $("allTo").value = state.defaultTo; }
   if (state.running && !polling) poll(0);
 }
@@ -499,6 +519,7 @@ let polling = false;
 $("btnRun").onclick = async () => {
   msg("runMsg");
   try {
+    if (markersDirty) await saveMarkers(); // метки, введённые перед подсчётом, применяются сразу
     await api("report/start", {divisor: $("divisor").value});
     poll(0);
   } catch (e) { msg("runMsg", e.message); if (e.needToken) $("paste").classList.add("show"); }
@@ -644,6 +665,23 @@ $("resBody").addEventListener("click", e => {
 
 // ---------- экспорт ----------
 $("btnPrint").onclick = () => window.print();
+
+// ---------- свои метки ----------
+let markersDirty = false;
+function renderMarkers() {
+  const b = state.extraBonusMarkers || [], k = state.extraSkipMarkers || [];
+  if (!markersDirty) { $("extraBonus").value = b.join("\n"); $("extraSkip").value = k.join("\n"); }
+  $("markersSummary").textContent = b.length || k.length ? `· бонус: ${b.length}, не считать: ${k.length}` : "· не заданы";
+  if ((b.length || k.length) && !$("markersBox").dataset.init) $("markersBox").open = true;
+  $("markersBox").dataset.init = "1";
+}
+["extraBonus", "extraSkip"].forEach(id => $(id).addEventListener("input", () => { markersDirty = true; $("markersMsg").textContent = "есть несохранённые изменения"; }));
+async function saveMarkers() {
+  const r = await api("markers", {bonus: $("extraBonus").value, skip: $("extraSkip").value});
+  markersDirty = false; $("markersMsg").textContent = "сохранено";
+  state.extraBonusMarkers = r.bonus; state.extraSkipMarkers = r.skip; renderMarkers();
+}
+$("btnSaveMarkers").onclick = async () => { try { await saveMarkers(); } catch (e) { $("markersMsg").textContent = e.message; } };
 $("logToggle").onclick = () => {
   const open = $("log").classList.toggle("show");
   $("logToggle").textContent = open ? "Скрыть журнал подсчёта" : "Показать журнал подсчёта";

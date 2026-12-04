@@ -132,6 +132,8 @@ public final class WebServer {
                 m.put("timezone", cfg.zone().getId());
                 m.put("defaultFrom", store.defaultFrom().toString());
                 m.put("defaultTo", store.defaultTo().toString());
+                m.put("extraBonusMarkers", store.extraBonusMarkers());
+                m.put("extraSkipMarkers", store.extraSkipMarkers());
                 return m;
             }
             case "auth": {
@@ -203,6 +205,15 @@ public final class WebServer {
                 store.setAuthSettings(body.has("clientId") ? body.get("clientId").asText("") : null,
                         body.has("autoRedirect") ? body.get("autoRedirect").asBoolean() : null);
                 return Map.of("ok", true);
+            case "markers": {
+                store.setExtraMarkers(body.has("bonus") ? lines(body.get("bonus")) : null,
+                        body.has("skip") ? lines(body.get("skip")) : null);
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("ok", true);
+                m.put("bonus", store.extraBonusMarkers());
+                m.put("skip", store.extraSkipMarkers());
+                return m;
+            }
             case "settings":
                 store.setDivisor(parseDivisor(body.get("divisor").asText("")));
                 return Map.of("ok", true);
@@ -226,7 +237,7 @@ public final class WebServer {
                     }
                 }
                 auth.token(); // сразу сообщить, если ключа нет
-                reports.start(selected, divisor);
+                reports.start(selected, divisor, store.extraBonusMarkers(), store.extraSkipMarkers());
                 return Map.of("ok", true);
             }
             case "report/status": {
@@ -266,6 +277,21 @@ public final class WebServer {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("error", e.getMessage() != null ? e.getMessage() : String.valueOf(e));
         return m;
+    }
+
+    /** Метки приходят массивом строк или одной строкой (по одной метке на строку / через запятую). */
+    private static List<String> lines(JsonNode n) {
+        List<String> out = new ArrayList<>();
+        if (n.isArray()) {
+            for (JsonNode x : n) {
+                out.add(x.asText(""));
+            }
+        } else {
+            for (String s : n.asText("").split("[\\n,;]")) {
+                out.add(s);
+            }
+        }
+        return out;
     }
 
     private static double parseDivisor(String s) {
