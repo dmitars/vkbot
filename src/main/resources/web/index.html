@@ -118,6 +118,8 @@ tr.topics>td{background:var(--soft);padding:10px 12px 12px}
 .res tbody tr.a.open td:first-child::before{content:"▾ "}
 .res tfoot td{font-weight:650;border-top:2px solid var(--line);border-bottom:none}
 .res td.hl{font-weight:650}
+.bar{display:inline-block;width:70px;height:6px;border-radius:3px;background:var(--soft);margin-right:8px;vertical-align:middle;overflow:hidden}
+.bar>span{display:block;height:100%;background:var(--accent);border-radius:3px}
 tr.posts>td{background:var(--soft);padding:6px 10px 12px}
 tr.posts table td,tr.posts table th{padding:5px 8px;font-size:13px}
 .prev{color:var(--muted);min-width:240px}
@@ -546,7 +548,8 @@ async function poll(since) {
 
 // ---------- результаты ----------
 function views() {
-  const v = [{key: "combined", title: "Сводная", data: result.combined, isCombined: true}];
+  const v = [{key: "combined", title: "Сводная", data: result.combined, isCombined: true},
+             {key: "topics", title: "Обсуждения", isTopics: true}];
   result.communities.forEach(c => v.push({key: "c" + c.id, title: c.name, data: c}));
   return v;
 }
@@ -573,7 +576,48 @@ function sortedAuthors(v) {
   return list;
 }
 
+// ---------- все обсуждения за период, по убыванию популярности ----------
+function allTopics() {
+  const list = [];
+  result.communities.forEach(c => (c.topics || []).forEach(t => list.push(Object.assign({community: c.name, from: c.from, to: c.to}, t))));
+  const s = sortState.topics;
+  const cmp = s ? (x, y) => {
+    const a = x[s.key], b = y[s.key];
+    return (typeof a === "number" ? a - b : String(a).localeCompare(String(b), "ru")) * s.dir;
+  } : (x, y) => (y.posts - x.posts) || (y.authors - x.authors) || (y.chars - x.chars); // популярность: сообщения, затем авторы, затем символы
+  return list.sort(cmp);
+}
+function renderTopicsView() {
+  const ts = allTopics();
+  const many = result.communities.length > 1;
+  let h = `<p class="small muted" style="margin-top:0">Все обсуждения, в которых были сообщения за выбранный период${many ? " (каждое сообщество — за свой период)" : ""}.
+    По умолчанию — по убыванию популярности: число сообщений, при равенстве — число авторов. Сообщения с пометкой «не считать» входят в число сообщений.</p>`;
+  const errs = result.communities.filter(c => c.error);
+  if (errs.length) h += `<div class="cerr">Не посчитаны: ${errs.map(c => esc(c.name)).join(", ")}.</div>`;
+  if (!ts.length) return h + `<p class="empty">За выбранный период сообщений нет.</p>`;
+  const totalPosts = ts.reduce((a, t) => a + t.posts, 0);
+  h += `<div class="cards">
+    <div class="card"><div class="v">${fmt(ts.length)}</div><div class="l">активных обсуждений</div></div>
+    <div class="card"><div class="v">${fmt(totalPosts)}</div><div class="l">сообщений в них</div></div></div>`;
+  const s = sortState.topics || {};
+  const thCls = k => "sort" + (s.key === k ? (s.dir > 0 ? " asc" : " desc") : "");
+  h += `<div class="scroll"><table class="res" data-view="topics"><thead><tr><th class="n">#</th>
+    <th class="${thCls("title")}" data-sort="title">Обсуждение</th>${many ? `<th class="${thCls("community")}" data-sort="community">Сообщество</th>` : ""}
+    <th class="n ${thCls("posts")}" data-sort="posts">Сообщений</th><th class="n ${thCls("authors")}" data-sort="authors">Авторов</th>
+    <th class="n ${thCls("chars")}" data-sort="chars">Символов</th><th class="n">Доля сообщений</th></tr></thead><tbody>`;
+  const maxPosts = Math.max(...ts.map(t => t.posts), 1);
+  ts.forEach((t, i) => {
+    const share = totalPosts ? Math.round(t.posts * 1000 / totalPosts) / 10 : 0;
+    const barW = Math.round(t.posts * 100 / maxPosts); // полоса — относительно самого популярного обсуждения
+    h += `<tr><td class="n muted">${i + 1}</td><td><a href="${esc(t.url)}" target="_blank" rel="noopener">${esc(t.title)}</a></td>${many ? `<td class="muted">${esc(t.community)}</td>` : ""}
+      <td class="n hl">${fmt(t.posts)}</td><td class="n">${fmt(t.authors)}</td><td class="n">${fmt(t.chars)}</td>
+      <td class="n"><span class="bar"><span style="width:${barW}%"></span></span>${fmt(share)}%</td></tr>`;
+  });
+  return h + `</tbody></table></div>`;
+}
+
 function renderView(v) {
+  if (v.isTopics) return renderTopicsView();
   const d = v.data, metrics = result.metrics;
   let h = "";
   if (!v.isCombined) {
@@ -652,7 +696,8 @@ $("resBody").addEventListener("click", e => {
   if (th) {
     const key = th.dataset.sort, view = th.closest("table").dataset.view;
     const cur = sortState[view];
-    sortState[view] = {key, dir: cur && cur.key === key ? -cur.dir : (key === "name" ? 1 : -1)};
+    const textKey = key === "name" || key === "title" || key === "community";
+    sortState[view] = {key, dir: cur && cur.key === key ? -cur.dir : (textKey ? 1 : -1)};
     renderResults(); return;
   }
   const tr = e.target.closest("tr.a");
@@ -690,15 +735,23 @@ $("btnCsv").onclick = () => {
   const v = views().find(x => x.key === activeTab);
   const q = s => '"' + String(s == null ? "" : s).replace(/"/g, '""') + '"';
   const num = x => typeof x === "number" ? String(x).replace(".", ",") : q(x);
+  if (v.isTopics) {
+    const tl = [["#", "Обсуждение", "Сообщество", "Сообщений", "Авторов", "Символов", "Ссылка"].map(q).join(";")];
+    allTopics().forEach((t, i) => tl.push([i + 1, q(t.title), q(t.community), num(t.posts), num(t.authors), num(t.chars), q(t.url)].join(";")));
+    downloadCsv(tl, "vk-obsuzhdeniya_" + iso(new Date()) + ".csv");
+    return;
+  }
   const lines = [["Автор", "Ссылка"].concat(result.metrics.map(m => m.title)).map(q).join(";")];
   sortedAuthors(v).forEach(a => lines.push([q(a.name), q(a.url)].concat(result.metrics.map(m => num(a.values[m.key]))).join(";")));
   lines.push([q("Итого"), q("")].concat(result.metrics.map(m => num((v.data.totals || {})[m.key]))).join(";"));
+  downloadCsv(lines, "vk-stat_" + (v.isCombined ? "svodnaya" : v.data.id) + "_" + iso(new Date()) + ".csv");
+};
+function downloadCsv(lines, name) {
   const blob = new Blob(["﻿" + lines.join("\r\n")], {type: "text/csv;charset=utf-8"});
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = "vk-stat_" + (v.isCombined ? "svodnaya" : v.data.id) + "_" + iso(new Date()) + ".csv";
+  a.href = URL.createObjectURL(blob); a.download = name;
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-};
+}
 
 load();
 </script>
